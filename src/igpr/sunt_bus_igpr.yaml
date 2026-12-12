@@ -1,0 +1,24 @@
+# MARLlib env config used by src/pipelines/train_igpr.py (passed to marl.make_env
+# with abs_path, so the group's src/sunt_bus.yaml is left untouched).
+env: sunt_bus
+
+env_args:
+  map_name: "sunt_bus"
+  num_buses: 5
+  max_steps: 1000000            # same as src/sunt_bus.yaml (episodes end at 24:00)
+  regime_schedule: "steps"      # steps (equal regimes for every algorithm) | episodes (env's own clock)
+  switch_every_steps: 50000
+  switch_every_episodes: 50     # only used with regime_schedule: episodes
+  max_episode_steps: 5000       # safety cap per episode (a day is ~100-1100 env steps)
+  absorb_done: false            # set to true for MAA2C (centralized critic) by train_igpr.py
+  normalize_obs: true
+  seed: 0
+  route_seed: null              # default: same as seed
+  routes: null                  # filled by train_igpr.py from src/igpr/route_draws/
+  episode_log: ""               # per-episode CSV directory (set per run)
+  keep_env_csv: false           # keep the env's own per-step env_metrics_w*.csv
+
+mask_flag: False
+global_state_flag: False
+opp_action_in_cc: True          # the centralized critic (MAA2C) sees the other agents' actions
+agent_level_batch_update: False

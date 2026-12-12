@@ -21,3 +21,9 @@ q45833547-46022171-0.9-0.9-0.01.pkl
 .ipynb_checkpoints/
 log.txt
 src/training_observation/real_routes.pkl
+# servidor (server/igpr_server.py)
+third_party/
+.venv-igpr/
+server/.state.json
+server/.requirements_cpu.txt
+logs/servidor/
