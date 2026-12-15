@@ -131,7 +131,7 @@ def paired_stats(diff, n_boot=10000, rng=np.random.default_rng(0)):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
-    ap.add_argument("--bin", type=int, default=None, help="bin size in env steps (default switch/10)")
+    ap.add_argument("--bin", type=int, default=None, help="bin size in env steps (default min(switch/10, 5000))")
     ap.add_argument("--metric", default="return", choices=["return", "per_step"],
                     help="fleet return per episode (one service day, default) or reward per agent-step")
     ap.add_argument("--trap-len", type=int, default=1500, help="episode length (env steps) counted as stuck")
@@ -163,7 +163,7 @@ def main():
         if cfg.get("schedule", "steps") != "steps":
             print("skip (episode-clock run, blocks are not aligned in steps):", d)
             continue
-        bin_size = args.bin or max(1000, switch // 10)
+        bin_size = args.bin or max(1000, min(5000, switch // 10))   # 5k passos (mesma resolução p/ blocos longos)
         team, normed = normalise(team, refs, cfg.get("route_seed", seed), args.metric)
         centers, score, regime = binned(team, bin_size, total, switch)
         curves.setdefault((algo, variant), []).append((centers, score, regime, switch))

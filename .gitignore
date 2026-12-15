@@ -27,3 +27,4 @@ third_party/
 server/.state.json
 server/.requirements_cpu.txt
 logs/servidor/
+server/remote.conf

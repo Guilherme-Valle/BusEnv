@@ -103,9 +103,10 @@ def panel(ax, run, algo, variants, bin_steps=2000):
                 transform=ax.transAxes)
     ax.set_ylim(ymin, ymax)
     ax.set_xlim(0, total)
-    ticks = list(range(0, total + 1, cyc))
+    ticks = list(range(0, total + 1, switch if total // switch <= 8 else cyc))   # blocos longos: 1 tick por regime
     ax.set_xticks(ticks)
-    ax.set_xticklabels(["0"] + [f"{t // 1000}K" for t in ticks[1:]], fontsize=8)
+    ax.set_xticklabels(["0"] + [f"{t / 1e6:g}M" if t % 1_000_000 == 0 else f"{t // 1000}K" for t in ticks[1:]],
+                       fontsize=8)
     ax.tick_params(labelsize=8)
     ax.grid(axis="y", alpha=0.3, lw=0.5)
     ax.set_xlabel("Environment Steps", fontweight="bold", fontsize=9)
@@ -125,9 +126,12 @@ def legend(ax, variants):
 def table(run, metric, fname, title, higher_better=True):
     plt = style()
     d = pd.read_csv(os.path.join(run, "analysis", "sem_presos", "per_seed_metrics.csv"))
-    cols = ["baseline", "context", "reg", "full"]
+    if metric not in d.columns:
+        print(f"tabela {fname}: métrica '{metric}' ausente (runs curtas demais?); pulando")
+        return
+    cols = [v for v in ["baseline", "context", "reg", "full"] if (d.variant == v).any()]
     rows, cells, best = [], [], []
-    for a in ALGOS:
+    for a in [al for al in ALGOS if (d.algo == al).any()]:
         stats = {v: d[(d.algo == a) & (d.variant == v)][metric] for v in cols}
         means = {v: stats[v].mean() for v in cols}
         bv = max(means, key=means.get) if higher_better else min(means, key=means.get)
@@ -165,7 +169,8 @@ def main():
     out = os.path.join(a.run, "analysis", "slides") + ("" if METRIC == "return" else "/score")
     os.makedirs(out, exist_ok=True)
     plt = style()
-    for algo in ALGOS:
+    algos = [al for al in ALGOS if glob.glob(os.path.join(a.run, f"{al}_baseline", "seed_*", "DONE"))]
+    for algo in algos:
         for name, vs in (("curve", ["baseline", "full"]), ("curve_ablation", ["baseline", "context", "reg", "full"])):
             fig, ax = plt.subplots(figsize=(6.4, 3.4))
             panel(ax, a.run, algo, vs)
@@ -174,6 +179,8 @@ def main():
             fig.savefig(os.path.join(out, f"{name}_{algo}.png"), dpi=250)
             plt.close(fig)
     for pair in (("ia2c", "maa2c"), ("ippo", "idqn")):
+        if not all(al in algos for al in pair):
+            continue
         fig, axes = plt.subplots(1, 2, figsize=(12.0, 3.6))
         for ax, algo in zip(axes, pair):
             panel(ax, a.run, algo, ["baseline", "full"])

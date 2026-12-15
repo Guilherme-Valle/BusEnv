@@ -60,14 +60,23 @@ As runs rodam com prioridade baixa (`nice 10`) para não disputar CPU com os out
 
 ## Trazer os resultados para o Mac
 
-Só o necessário para a análise e os gráficos (sem os checkpoints do Ray, que ocupam GBs):
+No Mac, na raiz do repositório (na 1ª vez pergunta usuário, endereço, porta e pasta do servidor
+e salva em `server/remote.conf`, que fica fora do git):
 
 ```bash
-rsync -avm --include='*/' --include='config.json' --include='DONE' --include='progress.csv' \
-      --include='env_episodes/***' --include='analysis/***' --include='logs/***' --exclude='*' \
-      -e "ssh -p PORTA" USUARIO@SERVIDOR:/mnt/ssd1/USUARIO/BusEnv/exp_results/igpr/final_900k_servidor/ \
-      exp_results/igpr/final_900k_servidor/
+bash server/fetch_results.sh status                  # progresso da bateria, visto do Mac
+bash server/fetch_results.sh                         # baixa exp_results/igpr/final_900k_servidor
+conda activate marllib
+bash server/fetch_results.sh final_900k_servidor --analyze   # baixa e gera tabelas e gráficos aqui
 ```
+
+Baixa só o que a análise usa (`config.json`, `DONE`, `env_episodes/`, `progress.csv`, `analysis/`,
+`logs/`), sem os checkpoints do Ray, que ocupam GBs. Pode rodar com a bateria em andamento: a análise
+usa só as runs terminadas, e rodar de novo atualiza a cópia local.
+
+O `--analyze` gera o mesmo conjunto da `final_900k`: `analysis/summary.md`, `analysis/sem_presos/`
+(tabelas sem episódios presos), `analysis/figures/` (com `sem_presos/` e `individuais/`) e
+`analysis/slides/` (com `score/`).
 
 ## Opções do setup
 
