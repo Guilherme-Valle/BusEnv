@@ -192,8 +192,10 @@ class BusEnvAdapter(MultiAgentEnv):
         self.action_space = self.env.action_space(self.agents[0])
         self.context_dim = CONTEXT_DIM
 
-        self.total_steps = 0
-        self.episode_idx = 0
+        # Training in segments (train_igpr.py --segment-steps): a new process continues
+        # the regime clock and the episode numbering where the previous segment stopped.
+        self.total_steps = int(cfg.get("start_steps", 0))
+        self.episode_idx = int(cfg.get("start_episode", 0))
         self._writer = None
         self._log_f = None
         self._ep = None

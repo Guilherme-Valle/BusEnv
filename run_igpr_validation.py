@@ -20,6 +20,7 @@ Rode a partir da raiz do repositório, com o env Python do MARLlib ativado.
 
 import argparse
 import datetime as dt
+import json
 import os
 import shutil
 import signal
@@ -51,6 +52,10 @@ def parse_args():
     p.add_argument("--out", default=os.path.join(ROOT, "exp_results", "igpr"))
     p.add_argument("--python", default=sys.executable, help="interpretador (padrão: o atual)")
     p.add_argument("--extra", default="", help="flags extras para train_igpr.py, ex.: \"--lambda-max 0.5\"")
+    p.add_argument("--segment-steps", type=int, default=0,
+                   help="treina cada run em etapas deste tamanho, salvando o progresso (0 = sem etapas)")
+    p.add_argument("--min-free-mem", type=float, default=0.0,
+                   help="só inicia uma etapa com pelo menos esta fração da RAM livre (ex.: 0.2)")
     return p.parse_args()
 
 
@@ -78,44 +83,137 @@ def run_dir_of(base, algo, v, s, tag=""):
     return os.path.join(base, f"{algo}_{v}" + (f"@{tag}" if tag else ""), f"seed_{s}")
 
 
+def read_meta(run_dir):
+    """Checkpoint of a run trained in segments (see train_igpr.py --segment-steps)."""
+    try:
+        with open(os.path.join(run_dir, "checkpoint", "meta.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def mem_fraction_free():
+    try:
+        with open("/proc/meminfo") as f:
+            t = f.read()
+        total = int(t.split("MemTotal:")[1].split()[0])
+        avail = int(t.split("MemAvailable:")[1].split()[0])
+        return avail / total
+    except (OSError, IndexError, ValueError):
+        return None          # macOS etc.: no check
+
+
+def archive_partial(base, d, label):
+    """Never delete results: a run directory that cannot be continued is moved aside."""
+    if os.path.isdir(d) and os.listdir(d):
+        dst = os.path.join(base, "_parciais", f"{label}_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.move(d, dst)
+        print(f"   {label}: resultados parciais anteriores guardados em {dst}", flush=True)
+
+
 def run_jobs(jobs, a, env, base):
     """jobs: [(algo, variant, seed, tag, [extra train_igpr flags])].  Needs a.python/out/run_id/
-    steps/switch/parallel.  Finished runs (DONE) are skipped; the longest runs start first."""
+    steps/switch/parallel; optional a.segment_steps (0 = one process per run) and a.min_free_mem.
+
+    With segments, every run is trained in pieces of a.segment_steps env steps, each one a new
+    process that continues from the checkpoint saved by the previous one; an interrupted run
+    continues from its last checkpoint.  Finished runs (DONE) are skipped, results are never
+    deleted (a run that cannot be continued is moved to <run>/_parciais/), the shortest runs go
+    first, and a segment only starts when at least a.min_free_mem of the RAM is available."""
+    seg = int(getattr(a, "segment_steps", 0) or 0)
+    min_free = float(getattr(a, "min_free_mem", 0.0) or 0.0)
     logs = os.path.join(base, "logs")
     os.makedirs(logs, exist_ok=True)
-    jobs = sorted(jobs, key=lambda j: -COST.get(j[0], 1.0))
+    jobs = sorted(jobs, key=lambda j: COST.get(j[0], 1.0))
     todo = [j for j in jobs if not os.path.exists(os.path.join(run_dir_of(base, *j[:4]), "DONE"))]
     print(f"\nRUN_ID = {a.run_id}\n{len(jobs)} runs ({len(jobs) - len(todo)} já prontas), "
           f"{a.parallel} em paralelo, {a.steps:,} passos, troca a cada {a.switch:,}\n"
-          f"saída: {base}\n", flush=True)
+          + (f"em etapas de {seg:,} passos (cada etapa salva o progresso), " if seg else "")
+          + (f"memória livre mínima para iniciar: {min_free:.0%}\n" if min_free else "")
+          + f"saída: {base}\n", flush=True)
 
     procs, lock, stop = set(), threading.Lock(), threading.Event()
     t0 = time.time()
-    done_cost, total_cost = 0.0, sum(COST.get(j[0], 1.0) for j in todo)
+
+    def steps_done(job):
+        m = read_meta(run_dir_of(base, *job[:4])) if seg else None
+        return int(m["timesteps_total"]) if m else 0
+
+    acc = {"done": 0.0, "total": sum(COST.get(j[0], 1.0) * max(0, a.steps - steps_done(j)) for j in todo)}
 
     def name(job):
         algo, v, s, tag, _ = job
         return f"{algo}_{v}" + (f"@{tag}" if tag else "") + f"_s{s}"
 
+    def eta_txt():
+        el = time.time() - t0
+        if acc["done"] <= 0:
+            return f"decorrido {fmt(el)}"
+        return f"decorrido {fmt(el)}, faltam ~{fmt(el / acc['done'] * max(0.0, acc['total'] - acc['done']))}"
+
+    def wait_memory(label):
+        warned = False
+        while min_free > 0 and not stop.is_set():
+            free = mem_fraction_free()
+            if free is None or free >= min_free:
+                return
+            if not warned:
+                print(f"   {label}: esperando memória livre ({free:.0%} disponível, mínimo {min_free:.0%})", flush=True)
+                warned = True
+            time.sleep(60)
+
+    launches = {"n": 0}
+
     def run(job):
         algo, v, s, tag, extra = job
+        with lock:                                    # the first wave starts 5 s apart: many runs
+            k = launches["n"]                         # opening their libraries at the same instant
+            launches["n"] += 1                        # can hang at start-up
+        if k < a.parallel:
+            time.sleep(5 * k)
         d = run_dir_of(base, algo, v, s, tag)
-        shutil.rmtree(d, ignore_errors=True)     # run interrompida: recomeça do zero
+        if not (seg and read_meta(d)):                # nothing to continue from: keep what is there
+            archive_partial(base, d, name(job))
         cmd = [a.python, os.path.join(SRC, "pipelines", "train_igpr.py"), "--algo", algo, "--variant", v,
                "--seed", str(s), "--stop-timesteps", str(a.steps), "--switch-every-steps", str(a.switch),
-               "--local-mode", "--out", a.out, "--run-id", a.run_id, *(["--tag", tag] if tag else []), *extra]
-        start = time.time()
-        with open(os.path.join(logs, name(job) + ".log"), "w") as log:
+               "--local-mode", "--out", a.out, "--run-id", a.run_id, *(["--tag", tag] if tag else []),
+               *(["--segment-steps", str(seg)] if seg else []), *extra]
+        start, fails = time.time(), 0
+        while not stop.is_set():
+            before = steps_done(job)
+            if seg and before >= a.steps:
+                break
+            wait_memory(name(job))
             if stop.is_set():
-                return job, False, 0
-            p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                 start_new_session=True)
+                break
+            seg_start = time.time()
+            with open(os.path.join(logs, name(job) + ".log"), "a") as log:
+                p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+                with lock:
+                    procs.add(p)
+                rc = p.wait()
+                with lock:
+                    procs.discard(p)
+            if stop.is_set():
+                break
+            after = steps_done(job)
+            if rc != 0 or (seg and after <= before):
+                fails += 1
+                print(f"   {name(job)}: etapa falhou (código {rc}), tentativa {fails}/3 — veja logs/{name(job)}.log",
+                      flush=True)
+                if fails >= 3:
+                    break
+                continue
+            fails = 0
             with lock:
-                procs.add(p)
-            rc = p.wait()
-            with lock:
-                procs.discard(p)
-        ok = rc == 0 and not stop.is_set()
+                acc["done"] += COST.get(algo, 1.0) * ((after - before) if seg else a.steps)
+            if not seg:
+                break
+            print(f"   etapa ok  {name(job):28s} {after:>10,}/{a.steps:,} passos "
+                  f"({fmt(time.time() - seg_start)})   {eta_txt()}", flush=True)
+        ok = (not stop.is_set()) and fails < 3 and (steps_done(job) >= a.steps if seg else rc == 0)
         if ok:
             open(os.path.join(d, "DONE"), "w").close()
         return job, ok, time.time() - start
@@ -128,7 +226,8 @@ def run_jobs(jobs, a, env, base):
                     os.killpg(p.pid, signal.SIGTERM)
                 except OSError:
                     pass
-        print("\ninterrompido — rode de novo com o mesmo --run-id para retomar", flush=True)
+        print("\ninterrompido — rode de novo com o mesmo --run-id para retomar"
+              + (" (cada run continua da última etapa salva)" if seg else ""), flush=True)
         os._exit(130)
 
     signal.signal(signal.SIGINT, kill_all)
@@ -139,11 +238,8 @@ def run_jobs(jobs, a, env, base):
         futs = [ex.submit(run, j) for j in todo]
         for i, f in enumerate(as_completed(futs), 1):
             job, ok, sec = f.result()
-            done_cost += COST.get(job[0], 1.0)
-            el = time.time() - t0
-            eta = el / done_cost * (total_cost - done_cost) if done_cost else 0
-            print(f"[{i}/{len(todo)}] {'ok  ' if ok else 'FALHOU'} {name(job):28s} ({fmt(sec)})   "
-                  f"decorrido {fmt(el)}, faltam ~{fmt(eta)}", flush=True)
+            print(f"[{i}/{len(todo)}] {'ok  ' if ok else 'FALHOU'} {name(job):28s} ({fmt(sec)})   {eta_txt()}",
+                  flush=True)
             if not ok:
                 failed.append(name(job))
     if failed:
@@ -183,6 +279,9 @@ def verdict(base, a):
         print("sem per_seed_metrics.csv — a análise não rodou")
         return
     df = pd.read_csv(path)
+    if "post" not in df.columns:
+        print("runs curtas demais para as métricas de adaptação (veredito pulado)")
+        return
     pdl = os.path.join(base, "analysis", "paired_deltas.csv")
     pdl = pd.read_csv(pdl) if os.path.exists(pdl) else None
     print("\n" + "=" * 92)

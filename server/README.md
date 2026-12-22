@@ -22,6 +22,22 @@ cd BusEnv && git pull
 python3 server/igpr_server.py run --parallel 8   # o setup só é refeito se a receita de instalação mudar
 ```
 
+## Etapas: o progresso nunca se perde
+
+Cada run é treinada em etapas de 500 mil passos (`--segment-steps`, padrão do `run_igpr_final.py`).
+Ao fim de cada etapa o estado completo do treino é salvo em `<run>/<algo>_<variante>/seed_<k>/checkpoint/`
+(rede, otimizador, exploração, memória de replay do IDQN, âncora e detector do IGPR, relógio de
+regimes do ambiente) e a etapa seguinte é um processo novo que continua dali. Ao carregar, o estado
+é conferido com o que foi salvo; se não bater, a etapa para com erro em vez de seguir errada.
+
+- Se o servidor cair ou você der `stop`, `resume` continua cada run da última etapa salva
+  (perde no máximo a etapa em andamento, ~1 a 2,5 h).
+- Nada é apagado: uma run que não pode continuar (sem etapa salva) é movida para `<run>/_parciais/`.
+- As runs mais curtas vão primeiro (IA2C, MAA2C/IPPO, IDQN), então os resultados aparecem cedo.
+- Cada etapa só começa com pelo menos 20% da RAM do servidor livre (`--min-free-mem 0.2`);
+  senão espera e avisa no log.
+- `--segment-steps 0` volta ao modo antigo (run inteira num processo).
+
 ## Comandos
 
 | Comando | O que faz |

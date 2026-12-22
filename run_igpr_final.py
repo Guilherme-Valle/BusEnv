@@ -4,6 +4,11 @@
     nohup caffeinate -i python run_igpr_final.py --parallel 6 > final.log 2>&1 &
     python run_igpr_final.py --run-id avaliacao_final     # retoma: runs terminadas são puladas
 
+Cada run é treinada em etapas de 500 mil passos (--segment-steps): ao fim de cada
+etapa o estado completo do treino é salvo e a etapa seguinte é um processo novo
+que continua dali.  Se tudo for interrompido (queda do servidor, stop), rodar de
+novo continua cada run da última etapa salva.  Nada é apagado.
+
 IA2C, MAA2C, IPPO e IDQN × variantes × 8 seeds NUNCA usadas para escolher
 hiperparâmetros (0..7), 900 mil passos por run, troca de regime a cada 50 mil
 (18 blocos = 6 ciclos Normal/Peak/Adverse).  Orçamento idêntico para todos.
@@ -49,6 +54,11 @@ def parse_args():
     p.add_argument("--run-id", default="avaliacao_final")
     p.add_argument("--out", default=os.path.join(rv.ROOT, "exp_results", "igpr"))
     p.add_argument("--python", default=sys.executable)
+    p.add_argument("--segment-steps", type=int, default=500_000,
+                   help="cada run é treinada em etapas deste tamanho; cada etapa salva o progresso e é um "
+                        "processo novo (0 = run inteira num processo só, como antes)")
+    p.add_argument("--min-free-mem", type=float, default=0.2,
+                   help="só inicia uma etapa com pelo menos esta fração da RAM do servidor livre")
     a = p.parse_args()
     if "baseline" not in a.variants:
         a.variants = ["baseline"] + a.variants

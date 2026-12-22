@@ -17,6 +17,8 @@ env_args:
   routes: null                  # filled by train_igpr.py from src/igpr/route_draws/
   episode_log: ""               # per-episode CSV directory (set per run)
   keep_env_csv: false           # keep the env's own per-step env_metrics_w*.csv
+  start_steps: 0                # training in segments: regime clock / episode number to continue from
+  start_episode: 0
 
 mask_flag: False
 global_state_flag: False

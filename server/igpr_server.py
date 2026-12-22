@@ -451,7 +451,13 @@ def cmd_status(a):
           f"   (em andamento ou interrompidas: {max(0, len(started) - len(done))})")
     prog = [l for l in text.splitlines() if re.match(r"^\[\d+/\d+\]", l)]
     if prog:
-        print("último progresso: " + prog[-1].strip())
+        print("última run concluída: " + prog[-1].strip())
+    etapas = [l.strip() for l in text.splitlines() if l.strip().startswith("etapa ok")]
+    if etapas:
+        print(f"etapas salvas: {len(etapas)}   última: " + etapas[-1][len("etapa ok"):].strip())
+    espera = [l.strip() for l in text.splitlines()[-20:] if "esperando memória" in l]
+    if espera:
+        print("aguardando: " + espera[-1])
     fails = [l.split()[2] for l in prog if "FALHOU" in l]
     if fails:
         print(f"falhas ({len(fails)}): " + ", ".join(fails[-10:]) +
