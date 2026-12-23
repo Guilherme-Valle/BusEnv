@@ -441,23 +441,57 @@ def cmd_status(a):
     done = sorted(glob.glob(os.path.join(base, "*", "seed_*", "DONE")))
     started = [d for d in glob.glob(os.path.join(base, "*", "seed_*")) if os.path.isdir(d)]
     log = st.get("log", "")
-    text = tail(log, 400)
-    m = re.findall(r"^(\d+) runs \((\d+) já prontas\)", text, flags=re.M)
+    lines = tail(log, 3000).splitlines()
+    starts = [k for k, l in enumerate(lines) if l.startswith("===== ")]
+    cur = lines[starts[-1]:] if starts else lines            # só a execução atual (após o último run/resume)
+    m = re.findall(r"^(\d+) runs \((\d+) já prontas\)", "\n".join(cur), flags=re.M)
     total = int(m[-1][0]) if m else None
     state = "RODANDO" if running(st) else "parada"
     print(f"\nbateria: {st['run_id']}  [{state}]  (iniciada {st.get('started')}, pid {st.get('pid')})")
     print(f"pasta:   {base}")
     print(f"runs prontas: {len(done)}" + (f" de {total}" if total else "") +
           f"   (em andamento ou interrompidas: {max(0, len(started) - len(done))})")
-    prog = [l for l in text.splitlines() if re.match(r"^\[\d+/\d+\]", l)]
+    # progresso lido das etapas salvas em disco (vale mesmo depois de quedas e retomadas)
+    steps_total = int(opt(st.get("args", []), "--steps", "6000000"))
+    per = {}
+    for d in started:
+        algo = os.path.basename(os.path.dirname(d)).split("_")[0]
+        try:
+            with open(os.path.join(d, "checkpoint", "meta.json")) as f:
+                n = min(steps_total, int(json.load(f)["timesteps_total"]))
+        except (OSError, ValueError, KeyError):
+            n = steps_total if os.path.exists(os.path.join(d, "DONE")) else 0
+        per.setdefault(algo, []).append(n)
+    args = st.get("args", [])
+
+    def opt_list(name, default):
+        if name not in args:
+            return default
+        k, vals = args.index(name) + 1, []
+        while k < len(args) and not args[k].startswith("--"):
+            vals.append(args[k])
+            k += 1
+        return vals
+
+    algos = opt_list("--algos", ["ia2c", "maa2c", "ippo", "idqn"])
+    variants = set(opt_list("--variants", ["baseline", "context", "reg", "full"])) | {"baseline"}
+    runs_per_algo = len(variants) * len(opt_list("--seeds", [str(k) for k in range(8)]))
+    if per:
+        parts = [f"{k} {100 * sum(per.get(k, [])) / (runs_per_algo * steps_total):.0f}%" for k in algos]
+        print("progresso por algoritmo (etapas salvas): " + " | ".join(parts))
+    etapas = [l.strip() for l in cur if l.strip().startswith("etapa ok")]
+    if etapas:
+        print(f"etapas salvas desde {st.get('started', '')[11:16]}: {len(etapas)}   última: "
+              + etapas[-1][len("etapa ok"):].strip())
+    elif state == "RODANDO":
+        print(f"nenhuma etapa concluída desde {st.get('started', '')[11:16]} ainda "
+              "(uma etapa leva de ~40 min a ~2,5 h)")
+    recent = [l.strip() for l in cur[-6:] if l.strip()]
+    if recent and "esperando " in recent[-1]:
+        print("aguardando: " + recent[-1])
+    prog = [l for l in cur if re.match(r"^\[\d+/\d+\]", l)]
     if prog:
         print("última run concluída: " + prog[-1].strip())
-    etapas = [l.strip() for l in text.splitlines() if l.strip().startswith("etapa ok")]
-    if etapas:
-        print(f"etapas salvas: {len(etapas)}   última: " + etapas[-1][len("etapa ok"):].strip())
-    espera = [l.strip() for l in text.splitlines()[-20:] if "esperando " in l]
-    if espera:
-        print("aguardando: " + espera[-1])
     fails = [l.split()[2] for l in prog if "FALHOU" in l]
     if fails:
         print(f"falhas ({len(fails)}): " + ", ".join(fails[-10:]) +
