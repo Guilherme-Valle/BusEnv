@@ -56,6 +56,8 @@ def parse_args():
                    help="treina cada run em etapas deste tamanho, salvando o progresso (0 = sem etapas)")
     p.add_argument("--min-free-mem", type=float, default=0.0,
                    help="só inicia uma etapa com pelo menos esta fração da RAM livre (ex.: 0.2)")
+    p.add_argument("--min-free-disk-gb", type=float, default=0.0,
+                   help="só inicia uma etapa com pelo menos este espaço livre no disco dos resultados (GB)")
     return p.parse_args()
 
 
@@ -152,15 +154,26 @@ def run_jobs(jobs, a, env, base):
             return f"decorrido {fmt(el)}"
         return f"decorrido {fmt(el)}, faltam ~{fmt(el / acc['done'] * max(0.0, acc['total'] - acc['done']))}"
 
-    def wait_memory(label):
-        warned = False
-        while min_free > 0 and not stop.is_set():
-            free = mem_fraction_free()
-            if free is None or free >= min_free:
+    min_disk = float(getattr(a, "min_free_disk_gb", 0.0) or 0.0)
+
+    def wait_resources(label):
+        """Before each segment: enough free RAM and free disk where results are written."""
+        warned = set()
+        while not stop.is_set():
+            free = mem_fraction_free() if min_free > 0 else None
+            disk = shutil.disk_usage(base).free / 1024 ** 3 if min_disk > 0 else None
+            if free is not None and free < min_free:
+                if "mem" not in warned:
+                    print(f"   {label}: esperando memória livre ({free:.0%} disponível, mínimo {min_free:.0%})",
+                          flush=True)
+                    warned.add("mem")
+            elif disk is not None and disk < min_disk:
+                if "disk" not in warned:
+                    print(f"   {label}: esperando espaço em disco ({disk:.1f} GB livres, mínimo {min_disk:.0f} GB)",
+                          flush=True)
+                    warned.add("disk")
+            else:
                 return
-            if not warned:
-                print(f"   {label}: esperando memória livre ({free:.0%} disponível, mínimo {min_free:.0%})", flush=True)
-                warned = True
             time.sleep(60)
 
     launches = {"n": 0}
@@ -173,6 +186,7 @@ def run_jobs(jobs, a, env, base):
         if k < a.parallel:
             time.sleep(5 * k)
         d = run_dir_of(base, algo, v, s, tag)
+        wait_resources(name(job))
         if not (seg and read_meta(d)):                # nothing to continue from: keep what is there
             archive_partial(base, d, name(job))
         cmd = [a.python, os.path.join(SRC, "pipelines", "train_igpr.py"), "--algo", algo, "--variant", v,
@@ -184,7 +198,7 @@ def run_jobs(jobs, a, env, base):
             before = steps_done(job)
             if seg and before >= a.steps:
                 break
-            wait_memory(name(job))
+            wait_resources(name(job))
             if stop.is_set():
                 break
             seg_start = time.time()
@@ -233,9 +247,19 @@ def run_jobs(jobs, a, env, base):
     signal.signal(signal.SIGINT, kill_all)
     signal.signal(signal.SIGTERM, kill_all)
 
+    def safe_run(job):
+        """An unexpected error in one run (e.g. disk full) must not stop the others."""
+        t = time.time()
+        try:
+            return run(job)
+        except Exception as e:
+            print(f"   {name(job)}: erro no orquestrador: {e!r} — a run continua da última etapa salva "
+                  f"na próxima execução", flush=True)
+            return job, False, time.time() - t
+
     failed = []
     with ThreadPoolExecutor(max_workers=a.parallel) as ex:
-        futs = [ex.submit(run, j) for j in todo]
+        futs = [ex.submit(safe_run, j) for j in todo]
         for i, f in enumerate(as_completed(futs), 1):
             job, ok, sec = f.result()
             print(f"[{i}/{len(todo)}] {'ok  ' if ok else 'FALHOU'} {name(job):28s} ({fmt(sec)})   {eta_txt()}",

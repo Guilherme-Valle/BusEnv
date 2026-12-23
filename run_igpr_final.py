@@ -59,6 +59,8 @@ def parse_args():
                         "processo novo (0 = run inteira num processo só, como antes)")
     p.add_argument("--min-free-mem", type=float, default=0.2,
                    help="só inicia uma etapa com pelo menos esta fração da RAM do servidor livre")
+    p.add_argument("--min-free-disk-gb", type=float, default=5.0,
+                   help="só inicia uma etapa com pelo menos este espaço livre no disco dos resultados (GB)")
     a = p.parse_args()
     if "baseline" not in a.variants:
         a.variants = ["baseline"] + a.variants

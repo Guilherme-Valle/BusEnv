@@ -359,6 +359,16 @@ def run_segment(trainer_cls, config, name, run_dir, args, resume):
     print(f"[train_igpr] segmento salvo: {steps:,}/{total:,} passos (ambiente: passo {meta['env_steps']:,}, "
           f"episódio {meta['env_episode']}) em {(time.time() - t0) / 60:.1f} min", flush=True)
     trainer.stop()
+    # each segment opens its own session of the training library, whose logs (in RAY_TMPDIR)
+    # are never read: remove them so hundreds of segments do not fill the disk
+    try:
+        import shutil
+        import ray
+        sess = ray.worker._global_node.get_session_dir_path()
+        ray.shutdown()
+        shutil.rmtree(sess, ignore_errors=True)
+    except Exception:
+        pass
 
 
 def main():

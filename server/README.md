@@ -34,8 +34,9 @@ regimes do ambiente) e a etapa seguinte é um processo novo que continua dali. A
   (perde no máximo a etapa em andamento, ~1 a 2,5 h).
 - Nada é apagado: uma run que não pode continuar (sem etapa salva) é movida para `<run>/_parciais/`.
 - As runs mais curtas vão primeiro (IA2C, MAA2C/IPPO, IDQN), então os resultados aparecem cedo.
-- Cada etapa só começa com pelo menos 20% da RAM do servidor livre (`--min-free-mem 0.2`);
-  senão espera e avisa no log.
+- Cada etapa só começa com pelo menos 20% da RAM do servidor livre (`--min-free-mem 0.2`) e
+  5 GB livres no disco dos resultados (`--min-free-disk-gb 5`); senão espera e avisa no log.
+- Os registros internos que a biblioteca de treino cria a cada etapa são apagados ao fim dela.
 - `--segment-steps 0` volta ao modo antigo (run inteira num processo).
 
 ## Comandos

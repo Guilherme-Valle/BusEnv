@@ -455,7 +455,7 @@ def cmd_status(a):
     etapas = [l.strip() for l in text.splitlines() if l.strip().startswith("etapa ok")]
     if etapas:
         print(f"etapas salvas: {len(etapas)}   última: " + etapas[-1][len("etapa ok"):].strip())
-    espera = [l.strip() for l in text.splitlines()[-20:] if "esperando memória" in l]
+    espera = [l.strip() for l in text.splitlines()[-20:] if "esperando " in l]
     if espera:
         print("aguardando: " + espera[-1])
     fails = [l.split()[2] for l in prog if "FALHOU" in l]
